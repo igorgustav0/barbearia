@@ -1,6 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { computeFreeSlotsForBarber, isPastDateStr, parseDateOnly } from "@/lib/booking";
+import {
+  computeFreeSlotsForBarber,
+  filterOutPastSlots,
+  isPastDateStr,
+  parseDateOnly,
+} from "@/lib/booking";
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -50,6 +55,7 @@ export async function GET(request: NextRequest) {
   );
 
   const union = Array.from(new Set(slotSets.flat())).sort((a, b) => a - b);
+  const futureOnly = filterOutPastSlots(dateStr, union);
 
-  return NextResponse.json({ slots: union });
+  return NextResponse.json({ slots: futureOnly });
 }

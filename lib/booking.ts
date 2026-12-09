@@ -16,20 +16,55 @@ export function parseDateOnly(dateStr: string): Date {
   return new Date(`${dateStr}T00:00:00.000Z`);
 }
 
-/** Today's date, as "YYYY-MM-DD", using UTC (consistent with how `date` is stored). */
-export function todayDateStr(): string {
-  return new Date().toISOString().slice(0, 10);
+/**
+ * The shop (Barbearia Alfa 2, Barra Grande) is in America/Sao_Paulo, a fixed
+ * UTC-3 offset — Brazil has not observed DST since 2019, so there is no
+ * seasonal adjustment to worry about here.
+ *
+ * "Today"/"now" for past-date/past-time rejection must be computed in this
+ * shop-local time, not raw UTC: at local 10:00 (UTC 13:00), a request for
+ * local 11:00 is still in the future, but comparing UTC-labelled minutes
+ * directly would wrongly reject it as "past" for roughly the next 3 hours
+ * of every day.
+ */
+const SHOP_UTC_OFFSET_MINUTES = -180;
+
+/**
+ * The current instant, shifted so that reading its UTC fields (hours,
+ * minutes, date) yields shop-local wall-clock values. This is only valid
+ * because the offset is fixed (no DST) — do not reuse this trick for a
+ * timezone that observes DST.
+ */
+function shopLocalNow(): Date {
+  return new Date(Date.now() + SHOP_UTC_OFFSET_MINUTES * 60 * 1000);
 }
 
-/** Whether `dateStr` ("YYYY-MM-DD") is strictly before today. */
+/** Today's date in shop-local time, as "YYYY-MM-DD". */
+export function todayDateStr(): string {
+  return shopLocalNow().toISOString().slice(0, 10);
+}
+
+/** Whether `dateStr` ("YYYY-MM-DD") is strictly before today (shop-local). */
 export function isPastDateStr(dateStr: string): boolean {
   return dateStr < todayDateStr();
 }
 
-/** Minutes since UTC midnight right now — used to reject past times on today's date. */
-export function nowMinutesUTC(): number {
-  const now = new Date();
+/** Minutes since local midnight right now, in shop-local time. */
+export function nowMinutesShopLocal(): number {
+  const now = shopLocalNow();
   return now.getUTCHours() * 60 + now.getUTCMinutes();
+}
+
+/**
+ * Drops any slot on today's date (shop-local) that starts before shop-local
+ * "now", so the grid never offers a time that would then be rejected as
+ * past when the client tries to submit it. Slots on a future date are
+ * returned unchanged.
+ */
+export function filterOutPastSlots(dateStr: string, slots: number[]): number[] {
+  if (dateStr !== todayDateStr()) return slots;
+  const nowMinutes = nowMinutesShopLocal();
+  return slots.filter((startMinutes) => startMinutes >= nowMinutes);
 }
 
 export async function isBarberDayOff(db: Db, barberId: string, dateObj: Date): Promise<boolean> {

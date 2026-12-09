@@ -6,7 +6,7 @@ import {
   computeFreeSlotsForBarber,
   countAppointmentsOnDate,
   isPastDateStr,
-  nowMinutesUTC,
+  nowMinutesShopLocal,
   parseDateOnly,
   todayDateStr,
 } from "@/lib/booking";
@@ -56,12 +56,25 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "Nome e telefone são obrigatórios." }, { status: 400 });
   }
 
+  // A clearly-invalid phone (too short/too long once formatting is
+  // stripped) is rejected — the barber needs to actually be able to reach
+  // the client on it. 10-13 digits covers Brazilian mobile/landline numbers
+  // with or without the country code and with or without the leading 9.
+  // The value is still stored exactly as the client typed it.
+  const phoneDigits = trimmedPhone.replace(/\D/g, "");
+  if (phoneDigits.length < 10 || phoneDigits.length > 13) {
+    return NextResponse.json({ error: "Telefone inválido." }, { status: 400 });
+  }
+
   if (!DATE_RE.test(dateStr)) {
     return NextResponse.json({ error: "Data inválida." }, { status: 400 });
   }
 
+  // Compared in shop-local time (America/Sao_Paulo, fixed UTC-3) — comparing
+  // raw UTC minutes here would wrongly reject the next ~3 hours of every
+  // day's slots as "past".
   const isToday = dateStr === todayDateStr();
-  if (isPastDateStr(dateStr) || (isToday && startMinutes < nowMinutesUTC())) {
+  if (isPastDateStr(dateStr) || (isToday && startMinutes < nowMinutesShopLocal())) {
     return NextResponse.json({ error: "Não é possível agendar em um horário passado." }, { status: 400 });
   }
 
