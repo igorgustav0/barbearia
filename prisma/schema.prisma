@@ -1,0 +1,73 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Barber {
+  id        String         @id @default(cuid())
+  name      String
+  active    Boolean        @default(true)
+  appointments Appointment[]
+  daysOff   BarberDayOff[]
+  blockedSlots BlockedSlot[]
+}
+
+model Service {
+  id              String        @id @default(cuid())
+  name            String
+  priceCents      Int?
+  durationMinutes Int           @default(30)
+  appointments    Appointment[]
+}
+
+enum AppointmentStatus {
+  PENDING
+  CONFIRMED
+  DECLINED
+}
+
+model Appointment {
+  id           String            @id @default(cuid())
+  barberId     String
+  barber       Barber            @relation(fields: [barberId], references: [id])
+  serviceId    String
+  service      Service           @relation(fields: [serviceId], references: [id])
+  clientName   String
+  clientPhone  String
+  date         DateTime
+  startMinutes Int
+  endMinutes   Int
+  status       AppointmentStatus @default(PENDING)
+  autoAssigned Boolean           @default(false)
+  createdAt    DateTime          @default(now())
+}
+
+model BusinessHours {
+  dayOfWeek    Int     @id
+  closed       Boolean @default(false)
+  openMinutes  Int?
+  closeMinutes Int?
+}
+
+model BarberDayOff {
+  id       String   @id @default(cuid())
+  barberId String
+  barber   Barber   @relation(fields: [barberId], references: [id])
+  date     DateTime
+
+  @@unique([barberId, date])
+}
+
+model BlockedSlot {
+  id           String  @id @default(cuid())
+  barberId     String
+  barber       Barber  @relation(fields: [barberId], references: [id])
+  date         DateTime
+  startMinutes Int
+  endMinutes   Int
+  reason       String?
+}
