@@ -649,14 +649,28 @@ Validates: `clientName` and `clientPhone` are non-empty after trimming;
 `BusinessHours` is not closed and the requested
 `[startMinutes, startMinutes + service.durationMinutes)` fits within
 `openMinutes`/`closeMinutes`. Resolves the barber: if `barberId !==
-"ANY"`, uses it directly; otherwise loads appointment counts for that
-date per active, non-day-off barber and calls
-`pickBarberForTantoFaz`, recording `autoAssigned: true`. Inside a Prisma
-transaction, re-fetches that barber's busy intervals for the date,
-recomputes `computeAvailableSlots`, and rejects with `409` if the
-requested `startMinutes` is no longer in the free list (closes the
-double-booking race from Review Focus); otherwise creates the
-`Appointment` with `status: "PENDING"`.
+"ANY"`, uses it directly. If `barberId === "ANY"`, for each active,
+non-day-off barber, loads that barber's busy intervals for the date and
+calls `computeAvailableSlots` (same as the `available-slots` route) to
+find which of those barbers actually have the requested `startMinutes`
+free; if none do, respond `409` immediately; otherwise call
+`pickBarberForTantoFaz` only over that free subset (with their
+appointment counts for the date) and record `autoAssigned: true`.
+
+Then, regardless of how the barber was resolved, run the insert inside
+`prisma.$transaction(async (tx) => {...}, { isolationLevel:
+Prisma.TransactionIsolationLevel.Serializable })`: inside the callback,
+re-fetch that barber's busy intervals for the date, recompute
+`computeAvailableSlots`, and throw if the requested `startMinutes` is no
+longer in the free list; otherwise create the `Appointment` with
+`status: "PENDING"`. Serializable isolation is what actually closes the
+double-booking race from Review Focus — a plain read-then-insert inside
+a default-isolation transaction does not, because two concurrent
+transactions can each see "no conflict" before either commits. Catch
+both the explicit throw and a Prisma error with code `P2034`
+(serialization failure under `Serializable`) and respond `409` with a
+message the client can show ("Esse horário acabou de ser preenchido,
+escolha outro.").
 
 - [ ] **Step 3: Implement `app/agendar/page.tsx`**
 
