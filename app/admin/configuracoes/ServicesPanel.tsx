@@ -9,21 +9,42 @@ type Service = {
   durationMinutes: number;
 };
 
-/** "3500" -> 3500; "" -> null (meaning "a combinar"). */
-function parsePriceInput(value: string): number | null {
+type PriceParse = { ok: true; cents: number | null } | { ok: false };
+
+/**
+ * Parses the admin's typed price into cents. Accepts "," or "." as the
+ * decimal separator (Brazilians write "35,00"), up to 2 decimal places.
+ * - "" (blank)        -> { ok: true, cents: null }  ("a combinar", on purpose)
+ * - "35" / "35,5" / "35.50" -> { ok: true, cents: 3500 / 3550 / 3550 }
+ * - anything else ("abc", "35,00,0", "-5", "1.234,50") -> { ok: false }
+ * Never silently turns an unparseable value into null.
+ */
+function parsePriceInput(value: string): PriceParse {
   const trimmed = value.trim();
-  if (trimmed === "") return null;
-  const cents = Math.round(Number(trimmed) * 100);
-  return Number.isFinite(cents) ? cents : null;
+  if (trimmed === "") return { ok: true, cents: null };
+  if (!/^\d+([.,]\d{1,2})?$/.test(trimmed)) return { ok: false };
+  const [whole, fraction = ""] = trimmed.split(/[.,]/);
+  const cents = Number(whole) * 100 + Number(fraction.padEnd(2, "0"));
+  return Number.isSafeInteger(cents) ? { ok: true, cents } : { ok: false };
 }
 
-/** 3500 -> "35.00"; null -> "" (so the input reads blank for "a combinar"). */
+/** 3500 -> "35,00"; null -> "" (so the input reads blank for "a combinar"). */
 function priceToInputValue(cents: number | null): string {
-  return cents === null ? "" : (cents / 100).toFixed(2);
+  return cents === null ? "" : (cents / 100).toFixed(2).replace(".", ",");
 }
+
+const PRICE_ERROR = "Preço inválido. Use por exemplo 35,00 — ou deixe vazio para \"A combinar\".";
 
 export default function ServicesPanel({ initialServices }: { initialServices: Service[] }) {
   const [services, setServices] = useState<Service[]>(initialServices);
+  // The price inputs hold the raw text the admin is typing, per service id.
+  // They are NOT re-derived from `priceCents` on each keystroke (that used to
+  // reformat "5" into "5.00" mid-typing); text -> cents only happens on save.
+  const [priceInputs, setPriceInputs] = useState<Record<string, string>>(() =>
+    Object.fromEntries(initialServices.map((s) => [s.id, priceToInputValue(s.priceCents)])),
+  );
+  // Service ids whose price failed validation on the last save attempt.
+  const [priceErrors, setPriceErrors] = useState<Record<string, boolean>>({});
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [savedAt, setSavedAt] = useState<number | null>(null);
@@ -33,20 +54,51 @@ export default function ServicesPanel({ initialServices }: { initialServices: Se
     setSavedAt(null);
   }
 
+  function updatePriceInput(id: string, value: string) {
+    setPriceInputs((prev) => ({ ...prev, [id]: value }));
+    setPriceErrors((prev) => ({ ...prev, [id]: false }));
+    setSavedAt(null);
+  }
+
   async function handleSave() {
-    setSaving(true);
     setError(null);
+
+    // Validate every price first. If any row's price is unparseable, flag
+    // that row and submit nothing — the save is a single request for all
+    // services, so one bad row blocks the whole save until it's fixed.
+    const nextErrors: Record<string, boolean> = {};
+    const payload: Service[] = [];
+    for (const service of services) {
+      const parsed = parsePriceInput(priceInputs[service.id] ?? "");
+      if (!parsed.ok) {
+        nextErrors[service.id] = true;
+      } else {
+        payload.push({ ...service, priceCents: parsed.cents });
+      }
+    }
+    setPriceErrors(nextErrors);
+    if (Object.keys(nextErrors).length > 0) {
+      setError("Corrija os preços marcados antes de salvar.");
+      return;
+    }
+
+    setSaving(true);
     try {
       const response = await fetch("/api/admin/services", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(services),
+        body: JSON.stringify(payload),
       });
       if (!response.ok) {
         const data = await response.json().catch(() => null);
         setError(data?.error ?? "Não foi possível salvar os serviços.");
         return;
       }
+      setServices(payload);
+      // Normalize the inputs to the saved value (e.g. "35" -> "35,00").
+      setPriceInputs(
+        Object.fromEntries(payload.map((s) => [s.id, priceToInputValue(s.priceCents)])),
+      );
       setSavedAt(Date.now());
     } catch {
       setError("Não foi possível salvar os serviços.");
@@ -78,11 +130,14 @@ export default function ServicesPanel({ initialServices }: { initialServices: Se
                 type="text"
                 inputMode="decimal"
                 placeholder="A combinar"
-                value={priceToInputValue(service.priceCents)}
-                onChange={(event) =>
-                  updateService(service.id, { priceCents: parsePriceInput(event.target.value) })
-                }
-                className="w-28 rounded border border-zinc-300 px-2 py-1 text-sm dark:border-zinc-700 dark:bg-zinc-900"
+                aria-invalid={priceErrors[service.id] ? true : undefined}
+                value={priceInputs[service.id] ?? ""}
+                onChange={(event) => updatePriceInput(service.id, event.target.value)}
+                className={`w-28 rounded border px-2 py-1 text-sm dark:bg-zinc-900 ${
+                  priceErrors[service.id]
+                    ? "border-red-600"
+                    : "border-zinc-300 dark:border-zinc-700"
+                }`}
               />
             </div>
 
@@ -101,6 +156,10 @@ export default function ServicesPanel({ initialServices }: { initialServices: Se
               />
               <span className="text-sm text-zinc-500">min</span>
             </div>
+
+            {priceErrors[service.id] && (
+              <p className="w-full text-sm text-red-600">{PRICE_ERROR}</p>
+            )}
           </div>
         ))}
       </div>

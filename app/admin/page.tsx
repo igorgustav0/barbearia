@@ -18,6 +18,7 @@ export default async function AdminPage() {
     where: { active: true },
     orderBy: { name: "asc" },
   });
+  const barberOptions = barbers.map((barber) => ({ id: barber.id, name: barber.name }));
 
   return (
     <div className="flex flex-col flex-1 items-center bg-zinc-50 font-sans dark:bg-black">
@@ -40,9 +41,9 @@ export default async function AdminPage() {
           </div>
         </header>
 
-        <AppointmentsPanel />
+        <AppointmentsPanel barbers={barberOptions} />
 
-        <BlockedSlotsPanel barbers={barbers.map((barber) => ({ id: barber.id, name: barber.name }))} />
+        <BlockedSlotsPanel barbers={barberOptions} />
       </main>
     </div>
   );

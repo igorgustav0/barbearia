@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { minutesToHHMM } from "@/lib/time";
+import { todayDateStr } from "@/lib/booking";
 
 type StatusFilter = "PENDING" | "CONFIRMED" | "DECLINED";
 
@@ -17,6 +18,10 @@ type AppointmentRow = {
   service: { id: string; name: string };
 };
 
+type BarberOption = { id: string; name: string };
+
+const ALL_BARBERS = "ALL";
+
 const TABS: { value: StatusFilter; label: string }[] = [
   { value: "PENDING", label: "Pendentes" },
   { value: "CONFIRMED", label: "Confirmados" },
@@ -29,12 +34,33 @@ function formatDate(iso: string): string {
   return `${day}/${month}/${year}`;
 }
 
-export default function AppointmentsPanel() {
+/**
+ * Query string for the current tab. Pending always lists every pending
+ * appointment (nothing there may be hidden). Confirmed/Declined only list
+ * appointments from shop-local today onward — otherwise they'd grow into an
+ * unbounded history — optionally narrowed to one barber's agenda.
+ */
+function buildQuery(tab: StatusFilter, barberFilter: string): string {
+  const params = new URLSearchParams({ status: tab });
+  if (tab !== "PENDING") {
+    params.set("fromDate", todayDateStr());
+    if (barberFilter !== ALL_BARBERS) params.set("barberId", barberFilter);
+  }
+  return params.toString();
+}
+
+export default function AppointmentsPanel({ barbers }: { barbers: BarberOption[] }) {
   const [tab, setTab] = useState<StatusFilter>("PENDING");
+  const [barberFilter, setBarberFilter] = useState<string>(ALL_BARBERS);
   const [appointments, setAppointments] = useState<AppointmentRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [updatingId, setUpdatingId] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  // Failure to load the list (cleared by the next successful load).
+  const [loadError, setLoadError] = useState<string | null>(null);
+  // Failure of a confirm/decline/cancel action. Kept separate from
+  // `loadError` so the list refresh that follows a 409 doesn't wipe the
+  // "already updated by another action" message before the admin sees it.
+  const [actionError, setActionError] = useState<string | null>(null);
   // Bumped after a successful confirm/decline to re-trigger the fetch effect
   // below (which re-reads from the server, rather than updating local state
   // optimistically, so the list always reflects what's actually in the
@@ -49,15 +75,15 @@ export default function AppointmentsPanel() {
 
     (async () => {
       try {
-        const response = await fetch(`/api/admin/appointments?status=${tab}`);
+        const response = await fetch(`/api/admin/appointments?${buildQuery(tab, barberFilter)}`);
         if (!response.ok) throw new Error();
         const data = await response.json();
         if (!cancelled) {
           setAppointments(data.appointments ?? []);
-          setError(null);
+          setLoadError(null);
         }
       } catch {
-        if (!cancelled) setError("Não foi possível carregar os agendamentos.");
+        if (!cancelled) setLoadError("Não foi possível carregar os agendamentos.");
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -66,29 +92,63 @@ export default function AppointmentsPanel() {
     return () => {
       cancelled = true;
     };
-  }, [tab, refreshToken]);
+  }, [tab, barberFilter, refreshToken]);
 
   function selectTab(next: StatusFilter) {
     setLoading(true);
+    setActionError(null);
     setTab(next);
   }
 
-  async function updateStatus(id: string, status: "CONFIRMED" | "DECLINED") {
+  function selectBarber(next: string) {
+    setLoading(true);
+    setActionError(null);
+    setBarberFilter(next);
+  }
+
+  /**
+   * `from` is the status this row is currently displayed with. The server
+   * only applies the change if the row is still in that status, so acting on
+   * a stale screen (another admin already confirmed/declined it) returns a
+   * 409 instead of silently overwriting the other action.
+   */
+  async function updateStatus(
+    id: string,
+    status: "CONFIRMED" | "DECLINED",
+    from: "PENDING" | "CONFIRMED",
+  ) {
     setUpdatingId(id);
-    setError(null);
+    setActionError(null);
     try {
       const response = await fetch(`/api/admin/appointments/${id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ status }),
+        body: JSON.stringify({ status, from }),
       });
-      if (!response.ok) throw new Error();
+      if (!response.ok) {
+        const data = await response.json().catch(() => null);
+        setActionError(data?.error ?? "Não foi possível atualizar o agendamento.");
+        // Re-read the list anyway, so a stale row (409) is replaced by its
+        // real current state.
+        setRefreshToken((t) => t + 1);
+        return;
+      }
       setRefreshToken((t) => t + 1);
     } catch {
-      setError("Não foi possível atualizar o agendamento.");
+      setActionError("Não foi possível atualizar o agendamento.");
     } finally {
       setUpdatingId(null);
     }
+  }
+
+  function cancelConfirmed(appt: AppointmentRow) {
+    const ok = window.confirm(
+      `Cancelar o agendamento de ${appt.clientName} em ${formatDate(appt.date)} às ${minutesToHHMM(
+        appt.startMinutes,
+      )}? O horário volta a ficar livre para outros clientes.`,
+    );
+    if (!ok) return;
+    void updateStatus(appt.id, "DECLINED", "CONFIRMED");
   }
 
   return (
@@ -112,7 +172,30 @@ export default function AppointmentsPanel() {
         ))}
       </div>
 
-      {error && <p className="text-sm text-red-600">{error}</p>}
+      {tab !== "PENDING" && (
+        <div className="flex flex-wrap items-center gap-2 text-sm">
+          <label htmlFor="barber-filter" className="text-zinc-600 dark:text-zinc-400">
+            Barbeiro:
+          </label>
+          <select
+            id="barber-filter"
+            value={barberFilter}
+            onChange={(event) => selectBarber(event.target.value)}
+            className="rounded border border-zinc-300 px-2 py-1 dark:border-zinc-700 dark:bg-zinc-900"
+          >
+            <option value={ALL_BARBERS}>Todos</option>
+            {barbers.map((barber) => (
+              <option key={barber.id} value={barber.id}>
+                {barber.name}
+              </option>
+            ))}
+          </select>
+          <span className="text-zinc-500">Mostrando de hoje em diante.</span>
+        </div>
+      )}
+
+      {loadError && <p className="text-sm text-red-600">{loadError}</p>}
+      {actionError && <p className="text-sm text-red-600">{actionError}</p>}
 
       {loading ? (
         <p className="text-sm text-zinc-500">Carregando...</p>
@@ -139,7 +222,7 @@ export default function AppointmentsPanel() {
                 <div className="flex gap-2">
                   <button
                     type="button"
-                    onClick={() => updateStatus(appt.id, "CONFIRMED")}
+                    onClick={() => updateStatus(appt.id, "CONFIRMED", "PENDING")}
                     disabled={updatingId === appt.id}
                     className="rounded bg-green-600 px-3 py-1.5 text-sm font-medium text-white disabled:opacity-50"
                   >
@@ -147,13 +230,24 @@ export default function AppointmentsPanel() {
                   </button>
                   <button
                     type="button"
-                    onClick={() => updateStatus(appt.id, "DECLINED")}
+                    onClick={() => updateStatus(appt.id, "DECLINED", "PENDING")}
                     disabled={updatingId === appt.id}
                     className="rounded bg-red-600 px-3 py-1.5 text-sm font-medium text-white disabled:opacity-50"
                   >
                     Recusar
                   </button>
                 </div>
+              )}
+
+              {tab === "CONFIRMED" && (
+                <button
+                  type="button"
+                  onClick={() => cancelConfirmed(appt)}
+                  disabled={updatingId === appt.id}
+                  className="self-start rounded border border-red-600 px-3 py-1.5 text-sm font-medium text-red-600 disabled:opacity-50 sm:self-auto dark:border-red-500 dark:text-red-500"
+                >
+                  Cancelar
+                </button>
               )}
             </li>
           ))}
