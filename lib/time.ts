@@ -14,3 +14,9 @@ export function hhmmToMinutes(hhmm: string): number {
 export function weekdayNamePt(dayOfWeek: number): string {
   return WEEKDAYS_PT[dayOfWeek];
 }
+
+/** "2026-12-10T00:00:00.000Z" or "2026-12-10" -> "10/12/2026". */
+export function formatDateBr(dateStr: string): string {
+  const [year, month, day] = dateStr.slice(0, 10).split("-");
+  return `${day}/${month}/${year}`;
+}
