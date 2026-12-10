@@ -17,7 +17,14 @@ fazer o deploy.
 - Uma conta no [Supabase](https://supabase.com) (pode criar com login do GitHub ou Google).
 - Uma conta na [Vercel](https://vercel.com) (idem).
 - Este repositório do projeto já enviado para o GitHub (se ainda não está, peça para quem te ajudou a programar subir o código lá antes de continuar).
-- Node.js instalado no seu computador (só para gerar duas senhas no Passo 2) — se não tiver, peça ajuda a alguém só para esse passinho, ou peça para gerarem os dois valores do Passo 2 para você com antecedência.
+- Node.js instalado no seu computador (só para gerar duas senhas no Passo 2 e rodar o Passo 4) — se não tiver, peça ajuda a alguém só para essa parte, ou peça para gerarem os valores necessários para você com antecedência.
+- O código do projeto já baixado/clonado no seu computador, e as dependências já instaladas. Na pasta do projeto (onde está o `package.json`), rode uma vez:
+
+  ```bash
+  npm install
+  ```
+
+  Sem isso, os comandos dos Passos 2 e 4 abaixo (que usam `bcryptjs` e o `prisma`) vão falhar com um erro do tipo "Cannot find module".
 
 ---
 
@@ -32,13 +39,19 @@ fazer o deploy.
    seção **Connection string**. Copie a string no formato **URI**
    (começa com `postgresql://postgres:...`).
 5. Na string copiada, substitua o trecho `[YOUR-PASSWORD]` pela senha do
-   banco que você escolheu no passo 2. Guarde essa string completa — é o
-   valor que vai virar a variável `DATABASE_URL` no Passo 4.
+   banco que você escolheu no item 2 acima (ao criar o projeto). Guarde essa
+   string completa — é o valor que vai virar a variável `DATABASE_URL` no
+   Passo 4.
 
-> Dica: o Supabase às vezes mostra duas variantes de connection string (uma
-> direta e outra via "pooler"/"pgbouncer"). Para este projeto, use a string
-> de conexão direta ao Postgres (porta `5432`), que é a que aparece como
-> "URI" na tela de Connection string.
+> Dica: o Supabase costuma mostrar mais de uma variante de connection string
+> (direta, "pooler"/"pgbouncer" em modo transação, etc.) — qual delas
+> aparece como principal pode variar de acordo com o plano e a região do
+> projeto. Não tem como garantir de antemão qual variante vai funcionar com
+> este projeto. Por segurança, copie a string que o painel do Supabase
+> apresentar como a principal/recomendada na tela de **Connection string**.
+> O teste real de se essa string funciona é o Passo 4 (`prisma migrate
+> deploy`) — se der erro de conexão nesse passo, volte aqui e tente outra
+> das variantes que o Supabase oferece.
 
 ---
 
