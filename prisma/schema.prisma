@@ -3,8 +3,11 @@ generator client {
 }
 
 datasource db {
-  provider = "postgresql"
-  url      = env("DATABASE_URL")
+  provider  = "postgresql"
+  // Runtime queries (Vercel) go through Supabase's connection pooler.
+  url       = env("DATABASE_URL")
+  // Migrations (`prisma migrate deploy`) use the direct, non-pooled connection.
+  directUrl = env("DIRECT_URL")
 }
 
 model Barber {
